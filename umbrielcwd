@@ -1,0 +1,182 @@
+#!/usr/bin/env bash
+#
+# umbrielcwd - Get the working directory of the focused Umbriel window.
+#
+# Inspired by:
+# https://github.com/JonnieCache/hyprcwd-rs
+#
+# Dependencies: bash, jq, Linux /proc
+
+set -euo pipefail
+
+declare -A PPID_MAP
+declare -A PGRP_MAP
+declare -A TTY_MAP
+declare -A TPGID_MAP
+declare -A START_MAP
+declare -A DEPTH_MAP
+declare -A SEEN
+
+die() {
+    echo "umbrielcwd: $*" >&2
+    exit 1
+}
+
+# Read a field from /proc/PID/stat.
+#
+# Fields after the final ')' are:
+#   1 state
+#   2 ppid
+#   3 pgrp
+#   4 session
+#   5 tty_nr
+#   6 tpgid
+#   ...
+#   20 starttime
+read_stat() {
+    local pid="$1"
+    local stat rest
+    local -a fields
+
+    [[ -r "/proc/$pid/stat" ]] || return 1
+
+    stat=$(<"/proc/$pid/stat") || return 1
+
+    # Remove PID and comm, including any embedded spaces or parentheses.
+    rest="${stat##*) }"
+
+    read -r -a fields <<< "$rest"
+
+    ((${#fields[@]} >= 20)) || return 1
+
+    PPID_MAP[$pid]="${fields[1]}"
+    PGRP_MAP[$pid]="${fields[2]}"
+    TTY_MAP[$pid]="${fields[4]}"
+    TPGID_MAP[$pid]="${fields[5]}"
+    START_MAP[$pid]="${fields[19]}"
+}
+
+# Get the focused window PID from Umbriel.
+get_window_pid() {
+    local json
+
+    json=$(umbriel focused-window --json) ||
+        die "failed to query Umbriel"
+
+    jq -er '.pid | select(type == "number")' <<< "$json" ||
+        die "focused window has no valid PID"
+}
+
+# Snapshot the process table.
+snapshot_processes() {
+    local entry pid
+
+    for entry in /proc/[0-9]*; do
+        [[ -d "$entry" ]] || continue
+
+        pid="${entry##*/}"
+
+        read_stat "$pid" 2>/dev/null || continue
+    done
+}
+
+# Build descendants and record their depth.
+build_tree() {
+    local root="$1"
+    local pid parent depth
+
+    local -a queue=("$root")
+
+    DEPTH_MAP[$root]=0
+    SEEN[$root]=1
+
+    while ((${#queue[@]})); do
+        pid="${queue[0]}"
+        queue=("${queue[@]:1}")
+
+        depth="${DEPTH_MAP[$pid]}"
+
+        for parent in "${!PPID_MAP[@]}"; do
+            [[ "${PPID_MAP[$parent]}" == "$pid" ]] || continue
+            [[ -z "${SEEN[$parent]+x}" ]] || continue
+
+            SEEN[$parent]=1
+            DEPTH_MAP[$parent]=$((depth + 1))
+            queue+=("$parent")
+        done
+    done
+}
+
+# Candidate priority:
+#   1. Foreground TTY processes.
+#   2. Other TTY processes.
+#   3. Focused window process.
+#
+# Within each group, prefer deeper and newer processes.
+get_candidates() {
+    local pid
+    local -a foreground=()
+    local -a tty=()
+
+    for pid in "${!DEPTH_MAP[@]}"; do
+        [[ "$pid" == "$WINDOW_PID" ]] && continue
+
+        [[ "${TTY_MAP[$pid]}" != "0" ]] || continue
+
+        if [[ "${TPGID_MAP[$pid]}" -gt 0 ]] &&
+           [[ "${PGRP_MAP[$pid]}" == "${TPGID_MAP[$pid]}" ]]; then
+            foreground+=("$pid")
+        else
+            tty+=("$pid")
+        fi
+    done
+
+    # Sort by depth descending, then starttime descending.
+    sort_candidates() {
+        local p
+        for p in "$@"; do
+            printf '%s %s %s\n' \
+                "${DEPTH_MAP[$p]}" \
+                "${START_MAP[$p]}" \
+                "$p"
+        done | sort -k1,1nr -k2,2nr | awk '{print $3}'
+    }
+
+    sort_candidates "${foreground[@]}"
+    sort_candidates "${tty[@]}"
+    printf '%s\n' "$WINDOW_PID"
+}
+
+# Resolve the first accessible CWD.
+resolve_cwd() {
+    local pid cwd
+
+    while read -r pid; do
+        [[ -n "$pid" ]] || continue
+
+        cwd=$(readlink "/proc/$pid/cwd" 2>/dev/null) || continue
+
+        [[ -d "$cwd" ]] || continue
+
+        printf '%s\n' "$cwd"
+        return 0
+    done
+
+    return 1
+}
+
+main() {
+    WINDOW_PID=$(get_window_pid)
+
+    [[ -d "/proc/$WINDOW_PID" ]] ||
+        die "window process $WINDOW_PID does not exist"
+
+    snapshot_processes
+    build_tree "$WINDOW_PID"
+
+    resolve_cwd < <(get_candidates) ||
+        die "could not determine working directory"
+}
+
+main "$@"
+
