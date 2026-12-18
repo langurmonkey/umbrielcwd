@@ -6,10 +6,10 @@ Uses Umbriel IPC and Linux `/proc` to identify the most likely working directory
 
 ## Installation
 
-Just copy the script to anywhere on your `$PATH`, or use the installer:
+Just copy the script to anywhere on your `$PATH`, like this:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/OWNER/umbrielcwd/main/install.sh | bash
+  mkdir -p ~/.local/bin && curl -fsSL https://raw.githubusercontent.com/langurmonkey/umbrielcwd/main/umbrielcwd -o ~/.local/bin/umbrielcwd && chmod +x ~/.local/bin/umbrielcwd
 ```
 
 ## Usage
