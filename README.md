@@ -9,7 +9,7 @@ Uses Umbriel IPC and Linux `/proc` to identify the most likely working directory
 Just copy the script to anywhere on your `$PATH`, like this:
 
 ```bash
-  mkdir -p ~/.local/bin && curl -fsSL https://raw.githubusercontent.com/langurmonkey/umbrielcwd/main/umbrielcwd -o ~/.local/bin/umbrielcwd && chmod +x ~/.local/bin/umbrielcwd
+  mkdir -p ~/.local/bin && curl -fsSL https://raw.githubusercontent.com/langurmonkey/umbrielcwd/refs/heads/master/umbrielcwd -o ~/.local/bin/umbrielcwd && chmod +x ~/.local/bin/umbrielcwd
 ```
 
 ## Usage
